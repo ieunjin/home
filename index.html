@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>탄소중립 실천 프로젝트</title>
+    <!-- Tailwind CSS CDN 로드 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter 로드 -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet">
+    <style>
+        /* 커스텀 스타일: Inter 폰트 적용 */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f7f7; /* 은은한 배경색 */
+        }
+        /* 스크롤바 숨기기 (깔끔한 디자인을 위해) */
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .hide-scrollbar {
+            -ms-overflow-style: none;  /* IE and Edge */
+            scrollbar-width: none;  /* Firefox */
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <div id="app" class="w-full max-w-4xl bg-white shadow-2xl rounded-xl overflow-hidden md:flex">
+
+        <!-- 좌측: 포인트 요약 및 활동 기록 -->
+        <div class="md:w-1/3 bg-emerald-700 p-6 md:p-8 flex flex-col justify-between">
+            <div>
+                <h1 class="text-3xl font-extrabold text-white mb-2">탄소중립 실천</h1>
+                <p class="text-emerald-200 text-sm mb-6">나의 작은 실천이 지구를 지킵니다.</p>
+
+                <!-- 총 포인트 카드 -->
+                <div class="bg-emerald-800 p-4 rounded-lg mb-6 shadow-lg">
+                    <p class="text-sm font-medium text-emerald-300">총 획득 탄소 포인트</p>
+                    <div class="flex items-center mt-1">
+                        <span id="total-points" class="text-5xl font-bold text-white transition-all duration-300">0</span>
+                        <span class="text-2xl text-emerald-300 ml-2">P</span>
+                    </div>
+                </div>
+
+                <!-- 활동 기록 폼 -->
+                <div id="log-section">
+                    <h2 class="text-xl font-semibold text-white mb-4">실천 기록하기</h2>
+                    <form id="log-form" class="space-y-4">
+                        <select id="activity-select" class="w-full p-3 rounded-lg border-none bg-emerald-600 text-white focus:ring-emerald-300 focus:ring-2 appearance-none cursor-pointer">
+                            <option value="">활동 선택...</option>
+                            <option value="public_transport">대중교통 이용 (+5P)</option>
+                            <option value="personal_cup">개인 컵(텀블러) 사용 (+3P)</option>
+                            <option value="unplug">사용하지 않는 플러그 뽑기 (+2P)</option>
+                            <option value="vegetarian_meal">채식 식단 실천 (+8P)</option>
+                        </select>
+                        <button type="submit" id="log-button" class="w-full bg-yellow-400 hover:bg-yellow-300 text-emerald-900 font-bold py-3 px-4 rounded-lg transition-colors shadow-md disabled:opacity-50" disabled>
+                            실천 기록 등록
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- 사용자 정보 (하단) -->
+            <div class="mt-8 pt-4 border-t border-emerald-600">
+                <p class="text-xs text-emerald-300">사용자 ID (공유 식별자):</p>
+                <code id="user-id-display" class="text-xs text-yellow-300 truncate w-full block mt-1">인증 중...</code>
+            </div>
+        </div>
+
+        <!-- 우측: 실천 기록 목록 -->
+        <div class="md:w-2/3 p-6 md:p-8 flex flex-col">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4">나의 실천 기록</h2>
+
+            <div id="loading-indicator" class="text-center py-8 text-gray-500">
+                <svg class="animate-spin h-5 w-5 mr-3 inline-block text-emerald-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                데이터를 불러오는 중...
+            </div>
+
+            <div id="log-list" class="space-y-3 flex-grow overflow-y-auto hide-scrollbar">
+                <!-- 여기에 실천 기록이 동적으로 추가됩니다 -->
+                <p id="no-logs" class="text-center text-gray-400 p-8 hidden">아직 기록된 실천 활동이 없습니다.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDK 모듈 로드 -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, onSnapshot, collection, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firestore 디버그 로깅 활성화
+        setLogLevel('Debug');
+
+        // ----------------------------------------------------
+        // 1. Firebase 및 환경 변수 설정
+        // ----------------------------------------------------
+        
+        // --- ★ 외부 환경(예: GitHub Pages)에서 실행 시 수동 설정 필요 ★ ---
+        // 이 값들은 **더미(Dummy) 값**이며, 실제 데이터베이스 연결을 위해서는 반드시 본인의 Firebase 프로젝트 설정으로 대체해야 합니다.
+        const FIREBASE_CONFIG_MANUAL = {
+            apiKey: "AIzaSyC0dE4t0K3Nf0RD3m0", 
+            authDomain: "carbon-neutral-project-12345.firebaseapp.com",
+            projectId: "carbon-neutral-project-12345",
+            storageBucket: "carbon-neutral-project-12345.appspot.com",
+            messagingSenderId: "123456789012",
+            appId: "1:123456789012:web:abcdef1234567890"
+        };
+        // --- 주의: 위의 값을 본인의 실제 Firebase 설정으로 변경해야 합니다! ---
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // Canvas 환경 변수에서 설정을 가져오거나, 없으면 수동 설정을 시도합니다.
+        let firebaseConfig = null;
+        if (typeof __firebase_config !== 'undefined') {
+            try {
+                firebaseConfig = JSON.parse(__firebase_config);
+            } catch (e) {
+                console.error("Error parsing __firebase_config:", e);
+            }
+        }
+        
+        // Canvas 설정이 없으면 수동 설정을 확인
+        if (!firebaseConfig || Object.keys(firebaseConfig).length === 0) {
+            // apiKey가 더미 값인지 확인하지 않고, 유효한 구조를 가졌다면 사용합니다.
+            if (FIREBASE_CONFIG_MANUAL.apiKey) {
+                firebaseConfig = FIREBASE_CONFIG_MANUAL;
+                console.warn("Using manually configured Firebase keys (May be dummy values if not replaced by user).");
+            } else {
+                console.error("Firebase Configuration is missing and manual configuration is not set.");
+                document.getElementById('loading-indicator').textContent = "오류: Firebase 설정 정보를 찾을 수 없습니다. (스크립트 상단의 수동 설정 필요)";
+                document.getElementById('log-button').disabled = true;
+            }
+        }
+        
+        let db = null;
+        let auth;
+        let userId = null;
+        let isAuthReady = false;
+
+        const activityPoints = {
+            'public_transport': { name: '대중교통 이용', points: 5, icon: '🚌' },
+            'personal_cup': { name: '개인 컵 사용', points: 3, icon: '🥤' },
+            'unplug': { name: '플러그 뽑기', points: 2, icon: '🔌' },
+            'vegetarian_meal': { name: '채식 식단 실천', points: 8, icon: '🥦' },
+        };
+
+        const elements = {
+            userIdDisplay: document.getElementById('user-id-display'),
+            totalPoints: document.getElementById('total-points'),
+            logForm: document.getElementById('log-form'),
+            activitySelect: document.getElementById('activity-select'),
+            logButton: document.getElementById('log-button'),
+            logList: document.getElementById('log-list'),
+            loadingIndicator: document.getElementById('loading-indicator'),
+            noLogs: document.getElementById('no-logs')
+        };
+
+        // ----------------------------------------------------
+        // 2. Firebase 초기화 및 인증
+        // ----------------------------------------------------
+
+        if (firebaseConfig) {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // 인증 상태 변화 감지 및 Firestore 작업 시작
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        isAuthReady = true;
+                        elements.userIdDisplay.textContent = userId;
+                        elements.logButton.disabled = false;
+                        setupRealtimeLogs();
+                    } else {
+                        console.log("User is signed out. Attempting sign-in.");
+                        // 익명 로그인 시도 (또는 토큰 사용)
+                        if (initialAuthToken) {
+                            signInWithCustomToken(auth, initialAuthToken).catch(error => {
+                                console.error("Custom token sign-in failed:", error);
+                                signInAnonymously(auth); // 실패 시 익명 로그인으로 폴백
+                            });
+                        } else {
+                             signInAnonymously(auth);
+                        }
+                    }
+                });
+
+            } catch (e) {
+                console.error("Firebase Initialization Error:", e);
+                elements.loadingIndicator.textContent = "오류: 앱 초기화에 실패했습니다. (콘솔에서 Firebase 오류 확인)";
+                elements.logButton.disabled = true;
+                db = null; // 초기화 실패 시 db를 null로 설정
+            }
+        }
+        
+        // ----------------------------------------------------
+        // 3. Firestore 함수
+        // ----------------------------------------------------
+
+        // 공용 데이터 컬렉션 경로 생성
+        const getCarbonLogsCollection = () => {
+            if (!db) return null;
+            // Public Data Path: /artifacts/{appId}/public/data/carbonLogs
+            return collection(db, 'artifacts', appId, 'public', 'data', 'carbonLogs');
+        };
+
+        // 실천 기록 추가
+        elements.logForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!isAuthReady || !userId || !db) {
+                console.error("Auth or DB not ready. Cannot log activity.");
+                alertModal("인증 또는 데이터베이스 연결에 문제가 있어 기록할 수 없습니다. (Firebase 설정 확인 필요)", "error");
+                return;
+            }
+
+            const selectedActivityKey = elements.activitySelect.value;
+            if (!selectedActivityKey) {
+                alertModal("활동을 선택해 주세요.", "error");
+                return;
+            }
+
+            const activityData = activityPoints[selectedActivityKey];
+
+            try {
+                // 데이터 추가
+                await addDoc(getCarbonLogsCollection(), {
+                    userId: userId,
+                    activityKey: selectedActivityKey,
+                    activity: activityData.name,
+                    points: activityData.points,
+                    timestamp: serverTimestamp()
+                });
+
+                // 성공 메시지 (잠시 후 사라짐)
+                alertModal(`${activityData.name} 실천 완료! (+${activityData.points}P)`, "success");
+
+                // 폼 초기화
+                elements.activitySelect.value = '';
+
+            } catch (error) {
+                console.error("Error adding document: ", error);
+                alertModal("기록 등록에 실패했습니다. (콘솔 확인)", "error");
+            }
+        });
+
+        // 실시간 기록 불러오기 및 UI 업데이트
+        function setupRealtimeLogs() {
+            if (!isAuthReady || !db) return;
+
+            const logsCollection = getCarbonLogsCollection();
+            if (!logsCollection) return;
+
+            const logsQuery = query(logsCollection);
+
+            // 실시간 리스너 설정
+            onSnapshot(logsQuery, (snapshot) => {
+                const logs = [];
+                let totalPoints = 0;
+
+                // 데이터 처리
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    logs.push({ id: doc.id, ...data });
+                    totalPoints += data.points || 0;
+                });
+
+                // 타임스탬프 기준으로 내림차순 정렬 (최신 기록이 위로)
+                logs.sort((a, b) => (b.timestamp?.toDate() || new Date(0)) - (a.timestamp?.toDate() || new Date(0)));
+
+                // UI 업데이트
+                updateTotalPoints(totalPoints);
+                updateLogList(logs);
+
+                elements.loadingIndicator.classList.add('hidden');
+            }, (error) => {
+                console.error("Error fetching real-time logs: ", error);
+                elements.loadingIndicator.textContent = "기록을 불러오는 중 오류가 발생했습니다.";
+            });
+        }
+
+        // ----------------------------------------------------
+        // 4. UI 업데이트 및 헬퍼 함수
+        // ----------------------------------------------------
+
+        // 총 포인트 업데이트
+        function updateTotalPoints(points) {
+            elements.totalPoints.textContent = points.toLocaleString('ko-KR');
+        }
+
+        // 기록 목록 업데이트
+        function updateLogList(logs) {
+            elements.logList.innerHTML = ''; // 기존 목록 초기화
+
+            if (logs.length === 0) {
+                elements.noLogs.classList.remove('hidden');
+                return;
+            } else {
+                elements.noLogs.classList.add('hidden');
+            }
+
+            logs.forEach(log => {
+                const activityInfo = activityPoints[log.activityKey] || { icon: '✨', name: log.activity, points: log.points };
+                const date = log.timestamp ? log.timestamp.toDate().toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' }) : '날짜 없음';
+                const time = log.timestamp ? log.timestamp.toDate().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '';
+
+                const logItem = document.createElement('div');
+                logItem.className = 'flex items-center justify-between bg-gray-50 p-3 rounded-lg border border-gray-100 transition duration-150 hover:bg-gray-100';
+                logItem.innerHTML = `
+                    <div class="flex items-center">
+                        <div class="text-xl mr-3">${activityInfo.icon}</div>
+                        <div>
+                            <p class="text-sm font-semibold text-gray-800">${activityInfo.name}</p>
+                            <p class="text-xs text-gray-500">${date} ${time} | ID: ${log.userId.substring(0, 8)}...</p>
+                        </div>
+                    </div>
+                    <div class="font-bold text-emerald-600 text-lg">
+                        +${log.points}P
+                    </div>
+                `;
+                elements.logList.appendChild(logItem);
+            });
+        }
+
+        // 셀렉트 박스 변경 시 버튼 활성화/비활성화
+        elements.activitySelect.addEventListener('change', () => {
+            elements.logButton.disabled = !elements.activitySelect.value;
+        });
+
+        // 커스텀 모달 (alert() 대체)
+        function alertModal(message, type = "info") {
+            // 간단한 시각적 알림을 위해 토스트 메시지 스타일 사용
+            const toast = document.createElement('div');
+            let bgColor = 'bg-emerald-500';
+            if (type === 'error') bgColor = 'bg-red-500';
+            if (type === 'success') bgColor = 'bg-green-500';
+
+            toast.className = `fixed bottom-4 left-1/2 transform -translate-x-1/2 ${bgColor} text-white px-6 py-3 rounded-full shadow-xl transition-opacity duration-300 opacity-0 z-50`;
+            toast.textContent = message;
+            document.body.appendChild(toast);
+
+            // 페이드 인
+            setTimeout(() => {
+                toast.style.opacity = '1';
+            }, 10);
+
+            // 페이드 아웃 및 제거
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => {
+                    toast.remove();
+                }, 300);
+            }, 3000);
+        }
+
+    </script>
+</body>
+</html>
